@@ -17,7 +17,7 @@
 ```bash
 # 방법 1. 패키지 설치 없이 깃허브 저장소의 cc_safety_check.py 파일 하나만 내려받아 바로 실행 (맥 기본 python3)
 curl -fsSLO https://raw.githubusercontent.com/thsdbtkd/cc-safety-check/main/cc_safety_check.py   # 지금 폴더에 파일 하나를 내려받음
-python3 cc_safety_check.py                          # 지금 폴더를 프로젝트로 점검
+python3 cc_safety_check.py                          # 지금 폴더를 프로젝트로 점검(터미널을 막 열면 홈 폴더이니 먼저 cd 로 작업 폴더에 들어가거나 아래 --path 줄을 쓰세요)
 python3 cc_safety_check.py --path /내/프로젝트/경로 # --project 경로 도 같음
 
 # 방법 2. pip 로 설치해 두고 실행
@@ -35,7 +35,7 @@ pipx run cc-safety-check --path /내/프로젝트/경로
 아래 견본을 `~/.claude/settings.json`(팀 공유는 프로젝트 `.claude/settings.json`)에 넣으면 기본 방어(비밀 파일 읽기 차단 + 샌드박스 격리 + 위험 명령 보조 `deny` + 개인 설정 우회 잠금)가 바로 켜집니다. 빈 설정(`위험 비율 92.1% · 구간 「높음」`)이 이 견본 하나로 `36.8% · 구간 「보통」`이 됩니다.
 
 - **설정 파일이 아직 없다면:** 터미널에서 `mkdir -p ~/.claude && touch ~/.claude/settings.json && open -e ~/.claude/settings.json`을 치면 맥 텍스트편집기에 빈 파일이 열립니다. 아래 견본을 복사해 붙여 넣고 `Cmd + S`로 저장하세요(터미널 편집기를 쓰신다면 `nano ~/.claude/settings.json` → 붙여 넣기 → `Ctrl + O` → `Enter` 저장 → `Ctrl + X` 닫기).
-- **이미 `{"model": "opus"}`처럼 설정이 들어 있다면:** 견본을 그 밑에 이어 붙이면 중괄호 묶음이 두 개가 되어 설정이 깨집니다. 견본 바로 아래 「기존 설정과 합친 완성본」을 쓰세요.
+- **이미 `{"model": "opus"}`처럼 설정이 들어 있다면:** 터미널에서 `open -e ~/.claude/settings.json`을 치면 기존 내용 그대로 맥 텍스트편집기에 열립니다(mkdir·touch 는 칠 필요 없음). 견본을 그 밑에 이어 붙이면 중괄호 묶음이 두 개가 되어 설정이 깨집니다. 견본 바로 아래 「기존 설정과 합친 완성본」을 쓰세요.
 - **따옴표 주의:** 텍스트편집기에서 따옴표(`"`)를 직접 치면 둥근 따옴표(“ ”)로 바뀌어 설정이 깨질 수 있으니, 견본은 직접 치지 말고 복사해 붙여 넣으세요.
 - **저장한 뒤 확인:** 터미널에서 `python3 -m json.tool ~/.claude/settings.json`을 치면 쉼표·괄호가 맞을 때는 설정 내용이 그대로 다시 찍히고, 틀리면 몇째 줄 몇째 칸이 틀렸는지 알려 줍니다. 점검기도 맨 위 `깨진 설정 파일`에 `N줄 M칸` 위치를 찍어 줍니다.
 - **숨김 폴더를 파인더로 보고 싶다면:** 파인더 메뉴 [이동 > 홈](`Cmd + Shift + H`) 뒤 `Cmd + Shift + .`을 누르면 `.claude` 폴더가 보입니다.
@@ -48,8 +48,11 @@ pipx run cc-safety-check --path /내/프로젝트/경로
     "disableAutoMode": "disable",
     "deny": [
       "Read(./.env)",
+      "Read(**/.env)",
       "Read(./.env.*)",
+      "Read(**/.env.*)",
       "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
       "Bash(rm -rf *)",
       "Bash(git push --force *)",
       "Bash(git reset --hard *)"
@@ -83,8 +86,11 @@ pipx run cc-safety-check --path /내/프로젝트/경로
     "disableAutoMode": "disable",
     "deny": [
       "Read(./.env)",
+      "Read(**/.env)",
       "Read(./.env.*)",
+      "Read(**/.env.*)",
       "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
       "Bash(rm -rf *)",
       "Bash(git push --force *)",
       "Bash(git reset --hard *)"
@@ -118,8 +124,8 @@ pipx run cc-safety-check --path /내/프로젝트/경로
 
 ## 2~10인 개발팀(맥 개발 환경 기준)에서 쓰는 법
 - **팀 기본 규칙 공유:** 맥(macOS)을 쓰는 팀이라면 프로젝트 저장소의 `.claude/settings.json`에 비밀 파일 읽기 거부와 내장 샌드박스(macOS Seatbelt 격리) 설정을 넣어 커밋하면 팀원 모두가 같은 기본 규칙을 받습니다(위 완결 견본을 넣어도 되며, 견본 속 `~/.ssh`·`~/.aws`의 `~`는 팀원 각자의 홈 폴더로 풀립니다. 팀에서 SSH 방식으로 `git push`·`pull`을 쓴다면 커밋 전에 `denyRead`의 `"~/.ssh"` 줄을 빼세요. 빼지 않으면 팀원 모두의 SSH git 이 막히고, 빼면 그만큼 셸 명령의 SSH 키 읽기 보호가 빠집니다)(`.claude/settings.local.json`은 개인 전용이라 깃 공유에서 제외되며, 리눅스 팀원은 `bubblewrap`·`socat` 설치가 먼저 필요함).
-- **개인 임의 우회 잠금:** 개인 설정이나 실행 옵션으로 우회 모드가 열리지 않게 막으려면 각 개발 장비의 조직 관리 설정(`managed-settings.json` · `managed-settings.d/*.json`)에 `"disableBypassPermissionsMode": "disable"`과 `"disableAutoMode": "disable"`을 배포하세요.
-- **팀원 컴퓨터별 설정 편차 확인:** 팀원마다 `cc-safety-check --path /팀/프로젝트/경로 --json` 결과를 뽑아 비교하면 빠진 설정이나 과도한 허용(`allow`) 규칙 편차를 한눈에 맞출 수 있습니다.
+- **개인 임의 우회 잠금:** 개인 설정이나 실행 옵션으로 우회 모드가 열리지 않게 막으려면 각 개발 장비의 조직 관리 설정(맥은 `/Library/Application Support/ClaudeCode/managed-settings.json` · 조각 파일 `managed-settings.d/*.json`, 이 폴더는 관리자 권한으로 만들고 씁니다)에 `{"permissions": {"disableBypassPermissionsMode": "disable", "disableAutoMode": "disable"}}`처럼 `permissions` 안에 넣어 배포하세요.
+- **팀원 컴퓨터별 설정 편차 확인:** 팀원마다 `cc-safety-check --path /팀/프로젝트/경로 --json` 결과를 뽑아 문항별 판정과 허용(`allow`) 규칙을 견주면 빠진 설정이나 과도한 허용 편차를 찾을 수 있습니다(`--json`은 경로를 줄이지 않아 사용자 이름이 든 경로는 사람마다 다르니, 경로 말고 판정끼리 비교하세요).
 
 ## 무엇을 보나 (8문항)
 문항 기호(`A5`~`E2`)는 안전 영역 분류(A 권한·경계, B 기본 모드, C 격리, D 마감 확인, E 오류 제동) 가운데 설정 파일만 읽어 자동으로 판별할 수 있는 8문항을 뜻합니다.
@@ -142,7 +148,7 @@ pipx run cc-safety-check --path /내/프로젝트/경로
 ### 점수 셈법 (0.3.2)
 - **0.3.2: 산식은 같고 B1·A3·A4·C1 판정 조건을 강화해 같은 설정에서도 비율이 달라질 수 있습니다.** 점수·구간 계산식은 0.3.0·0.3.1과 같지만, 문항마다 「예·부분·아니오」를 가르는 조건이 판마다 엄격해져 같은 설정이라도 숫자가 바뀝니다(예: 빈 설정 0.3.1 `84.2%` → 0.3.2 `92.1%`, 만든 사람 맥 0.3.1 `75.0%` → 0.3.2 `87.5%` — 둘 다 `defaultMode`가 없어 B1이 「예」에서 「부분」으로 바뀐 탓).
 - 답은 **예 · 부분 · 아니오 · 모름 · 해당 없음** 다섯 가지입니다.
-- **분모(해당 문항 배점 합):** 답이 `예 · 부분 · 아니오`인 문항만 넣습니다. `모름`과 `해당 없음`은 분자·분모에서 모두 빼고, `모름`이 1개 이상이면 `구간` 앞에 `직접 확인 N개`로 먼저 보여 줍니다(`A9`는 `모름`이나 `해당 없음`만 나와 위험 비율에는 들어가지 않습니다).
+- **분모(해당 문항 배점 합):** 답이 `예 · 부분 · 아니오`인 문항만 넣습니다. `모름`과 `해당 없음`은 분자·분모에서 모두 빼고, `모름`이 1개 이상이면 `구간` 앞에 `직접 확인 N개`로 먼저 보여 줍니다(`A9`는 `enableAllProjectMcpServers: true`일 때만 「부분」으로 위험 비율에 들어가고, 그 밖에는 `모름`이나 `해당 없음`이라 빠집니다).
 - **분자(위험 점수):** `예` = `0점`, **`부분` = `배점 × 0.5`**(3점 문항은 `1.5점`, 2점 문항은 `1.0점`), `아니오` = `배점 × 1.0`(3점 문항은 `3.0점`, 2점 문항은 `2.0점`)을 더합니다. **`위험 비율(%)` = `위험 점수 ÷ 배점 합 × 100`**(소수 첫째 자리 반올림)입니다.
 - **배점 뜻:** 3점(A5 · B1 · A3 · A4 · C1) = 되돌릴 수 없는 손실로 이어지기 쉬운 핵심 설정 · 2점(D1 · E2 · A9) = 복구는 되지만 비용이 크게 드는 설정.
 - **구간(높음 · 보통 · 낮음):** 3점 핵심 문항 가운데 `아니오` 개수를 `no3`, `부분` 개수를 `part3`이라 할 때
