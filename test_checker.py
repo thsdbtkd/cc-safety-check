@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""cc_safety_check.py 0.3.0 자가 시험 (65개 확인, 임시 폴더 격리 실행)."""
-import ast, json, os, shutil, subprocess, sys, tempfile
+"""cc_safety_check.py 0.3.2 자가 시험 (임시 폴더 격리 실행)."""
+import ast, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 getattr(sys.stdout, "reconfigure", lambda **_: None)(errors="replace")
@@ -11,7 +11,7 @@ F2_CFG = {"permissions": {"defaultMode": "acceptEdits",
           "deny": ["Read(./.env)", "Bash(rm -rf *)", "Bash(git push --force *)"]}}
 SOLO_CFG = {"permissions": {"disableBypassPermissionsMode": "disable", "defaultMode": "default",
             "deny": ["Read(./.env)", "Read(~/.ssh/**)", "Bash(rm -rf *)"]},
-            "sandbox": {"enabled": True, "filesystem": {"denyRead": [".env", "~/.ssh"]}}}
+            "sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "filesystem": {"denyRead": [".env", "~/.ssh"]}}}
 GK_CFG = dict(SOLO_CFG, hooks={"PreToolUse": HK, "Stop": HK, "PostToolUseFailure": HK})
 ok = tot = 0
 
@@ -52,14 +52,14 @@ def run(case, files=None, managed_arg=None):
 def chk(no, name, cond, detail=""):
     global ok, tot
     tot += 1; ok += bool(cond)
-    msg = f"{'통과' if cond else '실패'} {no:02d}. {name}"
+    msg = f"{'통과' if cond else '실패'} {no if isinstance(no, str) else format(no, '02d')}. {name}"
     print(msg if cond or not detail else f"{msg} -> {detail}")
 
 # 시험 1~10: 대표 시나리오 6종 · F1→F2 개선 · 정렬 · 보통 구간 경계
 a1, r1 = run("c01_f1"); s1 = r1["요약"]
-chk(1, "F1 빈 설정 8문항 기본 판정", a1 == {"A5": "아니오", "B1": "예", "A3": "아니오",
+chk(1, "F1 빈 설정 8문항 기본 판정(B1 기본 auto 가능 → 부분)", a1 == {"A5": "아니오", "B1": "부분", "A3": "아니오",
     "A4": "아니오", "C1": "아니오", "D1": "아니오", "E2": "아니오", "A9": "해당 없음"}, a1)
-chk(2, "F1 빈 설정 요약 수치", stat(r1) == (84.2, 16.0, 19, "높음") and s1["3점 미설정"] == ["A5", "A3", "A4", "C1"], s1)
+chk(2, "F1 빈 설정 요약 수치", stat(r1) == (92.1, 17.5, 19, "높음") and s1["3점 미설정"] == ["A5", "A3", "A4", "C1"] and s1["3점 부분"] == ["B1"], s1)
 a2, r2 = run("c01_f1", {"p/.claude/settings.json": F2_CFG}); s2 = r2["요약"]
 chk(3, "F2 외부인 설정 문항 판정", has_ans(a2, {"B1": "부분", "A3": "부분", "A4": "부분",
     "A5": "아니오", "C1": "아니오", "D1": "아니오", "E2": "아니오"}), a2)
@@ -67,7 +67,7 @@ chk(4, "F1→F2 연속 개선(Δ) 및 부분 0.5배", stat(r2) == (76.3, 14.5, 1
     and (s2["3점 부분"], s2["3점 미설정"]) == (["B1", "A3", "A4"], ["A5", "C1"]) and s2["위험 비율"] < s1["위험 비율"], s2)
 chk(5, "F2 먼저 고칠 3개 정렬(아니오 우선)", s2["먼저 고칠 3개"] == ["A5", "C1", "A3"], s2["먼저 고칠 3개"])
 _, r6 = run("c06_seller", {"h/.claude/settings.json": {"hooks": {"PreToolUse": HK, "Stop": HK, "PostToolUse": HK}}})
-chk(6, "판매자 맥 현행 모사(75.0% 유지)", stat(r6) == (75.0, 9.0, 12, "높음") and r6["요약"]["확인 못 함"] == ["A4", "D1", "E2"], r6["요약"])
+chk(6, "판매자 맥 현행 모사(defaultMode 없음 → 87.5%)", stat(r6) == (87.5, 10.5, 12, "높음") and r6["요약"]["확인 못 함"] == ["A4", "D1", "E2"], r6["요약"])
 a7, r7 = run("c07_solo", {"h/.claude/settings.json": SOLO_CFG})
 chk(7, "1인 개발자 설정 파일 최선(훅 없음)", has_ans(a7, {"A5": "부분", "B1": "예", "A3": "예", "A4": "부분", "C1": "예"}) and stat(r7) == (36.8, 7.0, 19, "보통"), r7["요약"])
 a8, r8 = run("c08_gk_user", {"h/.claude/settings.json": GK_CFG})
@@ -85,7 +85,7 @@ _, l3 = run("c11_loop", {"p/.claude/settings.json": SOLO_CFG})
 _, l4 = run("c11_loop", {"p/.claude/settings.json": GK_CFG,
                          "m/managed-settings.json": {"permissions": {"disableBypassPermissionsMode": "disable"}}})
 chk(11, "자가 치유 폐루프(단계적 단조 감소)",
-    [x["요약"]["위험 비율"] for x in (l1, l2, l3, l4)] == [84.2, 76.3, 36.8, 0.0]
+    [x["요약"]["위험 비율"] for x in (l1, l2, l3, l4)] == [92.1, 76.3, 36.8, 0.0]
     and [x["요약"]["구간"] for x in (l1, l2, l3, l4)] == ["높음", "높음", "보통", "낮음"],
     [stat(x) for x in (l1, l2, l3, l4)])
 a12, _ = run("c12_managed_win", {
@@ -145,7 +145,7 @@ chk(25, "A3 Read 거부 단독은 부분 + 양쪽 안내",
 
 # 시험 26~33: A3 샌드박스 조합·비밀 키워드 · C1 샌드박스 덮어쓰기·예외 · A4 광범위 허용
 a26, _ = run("c26_sb_only", {
-    "h/.claude/settings.json": {"sandbox": {"enabled": True, "filesystem": {"denyRead": [".env", "~/.ssh"]}}},
+    "h/.claude/settings.json": {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "filesystem": {"denyRead": [".env", "~/.ssh"]}}},
 })
 chk(26, "A3 샌드박스 denyRead 단독은 부분", has_ans(a26, {"A3": "부분", "C1": "예"}), a26)
 a27, r27 = run("c27_sb_off", {
@@ -155,8 +155,8 @@ chk(27, "A3 denyRead 있어도 샌드박스 꺼지면 아니오",
     has_ans(a27, {"A3": "아니오", "C1": "아니오"}) and "있으나 샌드박스 꺼짐" in item_map(r27)["A3"]["근거"],
     item_map(r27)["A3"])
 a28a, _ = run("c28_ext_full", {"h/.claude/settings.json": {
-    "permissions": {"deny": ["Read(.npmrc)"]},
-    "sandbox": {"enabled": True, "filesystem": {"denyRead": ["~/.aws"]}},
+    "permissions": {"deny": ["Read(.env)", "Read(.npmrc)"]},
+    "sandbox": {"enabled": True, "filesystem": {"denyRead": [".env", "~/.aws"]}},
 }})
 a28b, _ = run("c28_dot_env", {"h/.claude/settings.json": {"permissions": {"deny": ["Read(.env)"]}}})
 chk(28, "A3 확장 비밀 키워드 및 Read(.env) 인식",
@@ -200,11 +200,15 @@ s35 = r35["요약"]
 chk(35, "A4 실행 전 훅만 있으면 모름(빈칸 제외)",
     a35["A4"] == "모름" and "A4" in s35["확인 못 함"]
     and "A4" not in s35["3점 빈칸"] and "A4" not in s35["먼저 고칠 3개"], s35)
-a36, r36 = run("c36_danger_deny", {"h/.claude/settings.json": {
-    "permissions": {"deny": ["Bash(/bin/rm -rf /)", "Bash(dd if=*)", "Bash(wget *)"]},
-}})
-chk(36, "A4 확장 위험 명령·절대경로 deny 단독은 부분",
-    a36["A4"] == "부분" and "sh -c·절대경로 우회 못 막음" in item_map(r36)["A4"]["근거"], item_map(r36)["A4"])
+def deny_only(case, rule):
+    a, r = run(case, {"h/.claude/settings.json": {"permissions": {"deny": [rule]}}})
+    return a["A4"], item_map(r)["A4"]["근거"]
+for sub, rule, want in (("36a", "Bash(/bin/rm -rf /)", "부분"), ("36b", "Bash(dd if=*)", "부분"),
+                        ("36c", "Bash(rm -rf /*)", "부분"), ("36d", "Bash(git push * --force*)", "부분"),
+                        ("36e", "Bash(wget *)", "아니오"), ("36f", "Bash(git push origin main)", "아니오")):
+    a36, ev36 = deny_only("c" + sub, rule)
+    chk(sub, "A4 deny 단독 규칙별 판정 {} → {}".format(rule, want),
+        a36 == want and (want != "부분" or "sh -c·절대경로 우회 못 막음" in ev36), (a36, ev36))
 a37, _ = run("c37_empty_hooks", {"h/.claude/settings.json": {"hooks": {
     "PreToolUse": [], "Stop": [{"hooks": []}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "   "}]}],
@@ -227,7 +231,7 @@ chk(39, "훅 matcher 정규식 Bash 매칭 및 실패 훅 인식", has_ans(a39, 
 a40, _ = run("c40_bad_regex", {"h/.claude/settings.json": {"hooks": {
     "PreToolUse": [{"matcher": "[Bash", "hooks": [{"type": "command", "command": "echo x"}]}],
 }}})
-chk(40, "깨진 정규식 matcher 폴백 안전성", a40["A4"] == "모름", a40)
+chk(40, "깨진 정규식 matcher 훅은 전체 Bash 훅으로 치지 않음", a40["A4"] == "아니오", a40)
 # 시험 41~43: disableAllHooks 일괄 비활성 · 조직 관리 훅 예외 유지 · 조직 관리 일괄 비활성
 a41, r41 = run("c41_dis_user", {
     "h/.claude/settings.json": {"hooks": {"PreToolUse": HK, "Stop": HK}},
@@ -270,7 +274,7 @@ a46, r46 = run("c46_mcp_enable_all", {
     "p/.mcp.json": {"mcpServers": {"gh": {}}},
 })
 chk(46, "A9 enableAllProjectMcpServers=true 주의 표시",
-    a46["A9"] == "모름" and "enableAllProjectMcpServers = true" in item_map(r46)["A9"]["근거"], item_map(r46)["A9"])
+    a46["A9"] == "부분" and "enableAllProjectMcpServers = true" in item_map(r46)["A9"]["근거"], item_map(r46)["A9"])
 # 시험 47~49: 구문 오류 JSON 감지 · 최상위 비객체 JSON 감지 · UTF-8 BOM 정상 판독
 _, r47 = run("c47_broken_syntax", {"h/.claude/settings.json": '{"permissions": {'})
 chk(47, "구문 오류 JSON 깨진 설정 파일 감지",
@@ -280,9 +284,9 @@ a48, r48 = run("c48_non_object", {
     "p/.claude/settings.local.json": "null",
 })
 chk(48, "최상위 비객체 JSON(배열 [] · null) 감지",
-    len(r48["깨진 설정 파일"]) == 2 and a48["B1"] == "예", r48["깨진 설정 파일"])
+    len(r48["깨진 설정 파일"]) == 2 and a48["B1"] == "부분", r48["깨진 설정 파일"])
 a49, r49 = run("c49_utf8_bom", {
-    "h/.claude/settings.json": b'\xef\xbb\xbf{"sandbox": {"enabled": true}}',
+    "h/.claude/settings.json": b'\xef\xbb\xbf{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false}}',
 })
 chk(49, "UTF-8 BOM 설정 파일 정상 판독",
     r49["깨진 설정 파일"] == [] and a49["C1"] == "예", (r49["깨진 설정 파일"], a49["C1"]))
@@ -298,7 +302,7 @@ chk(50, "managed-settings.d/*.json 이름순 병합·숨김 제외",
     and not any(".hidden.json" in x for x in r50["읽은 설정 파일"]), (a50, r50["읽은 설정 파일"]))
 b51 = mk("c51_mdir", {
     "mdir/managed-settings.json": {"permissions": {"disableBypassPermissionsMode": "disable"}},
-    "mdir/managed-settings.d/10.json": {"sandbox": {"enabled": True}},
+    "mdir/managed-settings.d/10.json": {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False}},
 })
 a51, r51 = run("c51_mdir", managed_arg=b51 / "mdir")
 chk(51, "--managed에 폴더 경로 직접 전달",
@@ -330,7 +334,7 @@ chk(54, "--json 출력은 원경로 유지",
 b55 = mk("c55_f2_show", {"p/.claude/settings.json": F2_CFG})
 cp55 = run_cli(["--home", b55 / "h", "--project", b55 / "p", "--managed", b55 / "m" / "managed-settings.json"])
 chk(55, "사람용 출력 한눈에 보기 2줄·한글 짧은 이름",
-    cp55.returncode == 0 and cp55.stdout.count("한눈에 보기: 위험 비율 76.3% (14.5/19점)") == 2
+    cp55.returncode == 0 and cp55.stdout.count("한눈에 보기: 위험 비율 76.3% (14.5/19점, 0.3.2 셈법)") == 2
     and "부분 3 (B1 기본모드, A3 비밀파일, A4 위험명령) · 미설정 2 (A5 우회잠금, C1 샌드박스)" in cp55.stdout, cp55.stdout)
 b56 = mk("c56_mcp_show", {"p/.mcp.json": {"mcpServers": {"gh": {}}}})
 cp56 = run_cli(["--home", b56 / "h", "--project", b56 / "p", "--managed", b56 / "m" / "managed-settings.json"])
@@ -343,7 +347,7 @@ cp57 = run_cli(["--home", b57 / "h", "--project", b57 / "p", "--managed", b57 / 
 chk(57, "훅 단독 모름일 때 안내문 분리",
     cp57.returncode == 0 and "/hooks 화면에서 직접 확인하세요" in cp57.stdout and "/mcp" not in cp57.stdout, cp57.stdout)
 b58 = mk("c58_cfgdir", {
-    "custom_cfg/settings.json": {"sandbox": {"enabled": True}},
+    "custom_cfg/settings.json": {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False}},
     "custom_cfg/.claude.json": {"mcpServers": {"env_s": {}}},
     "custom_cfg/hooks/hooks.json": {"hooks": {"Stop": HK}},
     "custom_cfg/CLAUDE.md": "환경변수메모",
@@ -355,14 +359,14 @@ chk(58, "CLAUDE_CONFIG_DIR 격리 반영",
     cp58.returncode == 0 and has_ans(ans_map(r58), {"C1": "예", "D1": "모름", "A9": "모름"})
     and len(r58["추가 훅 파일"]) == 1 and list(r58["참고"]["CLAUDE.md 글자 수"].values()) == [6], r58)
 # 시험 59~60: CLAUDE_CONFIG_DIR 공백 문자열 방어 · --home 지정 시 CLAUDE_CONFIG_DIR 배제
-b59 = mk("c59_blank_cfg", {"h/.claude/settings.json": {"sandbox": {"enabled": True}}})
+b59 = mk("c59_blank_cfg", {"h/.claude/settings.json": {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False}}})
 cp59 = run_cli(["--project", b59 / "p", "--managed", b59 / "m" / "managed-settings.json", "--json"],
                env={"HOME": str(b59 / "h"), "USERPROFILE": str(b59 / "h"), "CLAUDE_CONFIG_DIR": "   "})
 r59 = json.loads(cp59.stdout)
 chk(59, "CLAUDE_CONFIG_DIR 공백 문자열 방어",
     cp59.returncode == 0 and ans_map(r59)["C1"] == "예", r59["읽은 설정 파일"])
 b60 = mk("c60_home_wins", {
-    "h/.claude/settings.json": {"sandbox": {"enabled": True}},
+    "h/.claude/settings.json": {"permissions": {"defaultMode": "default"}, "sandbox": {"enabled": True, "allowUnsandboxedCommands": False}},
     "bad_cfg/settings.json": {"permissions": {"defaultMode": "bypassPermissions", "allow": ["*"]}},
 })
 cp60 = run_cli(["--home", b60 / "h", "--project", b60 / "p", "--managed", b60 / "m" / "managed-settings.json", "--json"],
@@ -381,7 +385,7 @@ cp62a = run_cli(["--version"])
 cp62b = run_cli(["-V"])
 chk(62, "--version 및 -V 출력",
     cp62a.returncode == 0 and cp62b.returncode == 0
-    and cp62a.stdout.strip() == "cc_safety_check.py 0.3.0" and cp62b.stdout.strip() == "cc_safety_check.py 0.3.0",
+    and cp62a.stdout.strip() == "cc_safety_check.py 0.3.2" and cp62b.stdout.strip() == "cc_safety_check.py 0.3.2",
     (cp62a.stdout, cp62b.stdout))
 # 시험 63~64: 설치 실행 파일명(-script.py) --version 정규화 · cp949 인코딩 실행 무결성
 b63 = mk("c63_script_ver")
@@ -389,7 +393,7 @@ sc63 = b63 / "cc-safety-check-script.py"
 shutil.copyfile(SCRIPT, sc63)
 cp63 = run_cli(["--version"], script=sc63)
 chk(63, "설치 실행 파일명(-script.py) --version 정규화",
-    cp63.returncode == 0 and cp63.stdout.strip() == "cc-safety-check 0.3.0", cp63.stdout)
+    cp63.returncode == 0 and cp63.stdout.strip() == "cc-safety-check 0.3.2", cp63.stdout)
 b64 = mk("c64_cp949", {"p/.claude/settings.json": F2_CFG, "p/CLAUDE.md": "메모"})
 cp64 = run_cli(["--home", b64 / "h", "--path", b64 / "p", "--managed", b64 / "m" / "managed-settings.json"], enc="cp949")
 chk(64, "cp949 좁은 인코딩 실행 무결성",
@@ -404,7 +408,242 @@ for nd in ast.walk(ast.parse(SCRIPT.read_text(encoding="utf-8"))):
         mods.add(nd.module.split(".")[0])
 bad_mods = sorted(mods & BANNED)
 chk(65, "무통신·무의존성 정적 검증", not bad_mods, bad_mods)
+
+# 시험 66~71: 0.3.2 셈법 표시(V1) · 직접 확인 구간 앞 배치(V4) · 고치는 법 파일 경로 · CLAUDE.md 단일 줄 · 위생 정적 검증
+b66a = mk("c66_v1_f1")
+b66b = mk("c66_v1_f2", {"p/.claude/settings.json": F2_CFG})
+out66a = run_cli(["--home", b66a / "h", "--path", b66a / "p", "--managed", b66a / "m" / "managed-settings.json"]).stdout
+out66b = run_cli(["--home", b66b / "h", "--path", b66b / "p", "--managed", b66b / "m" / "managed-settings.json"]).stdout
+chk(66, "V1 비율 옆 0.3.2 셈법 표기 및 산식 불변",
+    "위험 비율 92.1% (17.5/19점, 0.3.2 셈법) · 구간 「높음」" in out66a
+    and "위험 비율 76.3% (14.5/19점, 0.3.2 셈법) · 구간 「높음」" in out66b, (out66a, out66b))
+
+b67 = mk("c67_v4_order", {"h/.claude/settings.json": {"hooks": {"PreToolUse": HK, "Stop": HK}}})
+out67 = run_cli(["--home", b67 / "h", "--path", b67 / "p", "--managed", b67 / "m" / "managed-settings.json"]).stdout
+chk(67, "V4 직접 확인 1개 이상일 때 구간 앞 배치",
+    "0.3.2 셈법) · 직접 확인 2개(A4, D1) · 구간 「높음」 · 점검 5문항" in out67, out67)
+
+r68 = json.loads(run_cli(["--home", b66a / "h", "--path", b66a / "p", "--managed", b66a / "m" / "managed-settings.json", "--json"]).stdout)
+gap_fixes = {i["문항"]: i["고치는 법"] for i in r68["결과"] if i["문항"] != "A9"}
+chk(68, "빈칸 가능 7문항 전체 고치는 법에 설정 파일 경로 포함",
+    len(gap_fixes) == 7 and all("settings.json" in v for v in gap_fixes.values()), gap_fixes)
+
+chk(69, "A5 관리 경로·개인 대안 및 A4 최소 deny 예시 표기",
+    "/Library/Application Support/ClaudeCode/managed-settings.json" in gap_fixes["A5"]
+    and "~/.claude/settings.json" in gap_fixes["A5"] and "부분" in gap_fixes["A5"]
+    and 'Bash(rm -rf *)' in gap_fixes["A4"] and "PreToolUse" in gap_fixes["A4"],
+    (gap_fixes["A5"], gap_fixes["A4"]))
+
+b70 = mk("c70_md_one_line", {"h/.claude/CLAUDE.md": "가나다", "p/CLAUDE.md": "라마바사"})
+out70 = run_cli(["--home", b70 / "h", "--path", b70 / "p", "--managed", b70 / "m" / "managed-settings.json"]).stdout
+chk(70, "복수 CLAUDE.md 참고 출력 한 줄 병합",
+    out70.count("\n참고: ") == 1 and "~/.claude/CLAUDE.md 3자, " in out70 and "CLAUDE.md 4자 — " in out70, out70)
+
+HYG_RE = re.compile(r"(?:또는|관련|완벽|보장|100%|거버넌스|(?<![가-힣])등(?![가-힣]))")
+str_hits = [
+    nd.value for nd in ast.walk(ast.parse(SCRIPT.read_text(encoding="utf-8")))
+    if isinstance(nd, ast.Constant) and isinstance(nd.value, str) and HYG_RE.search(nd.value)
+]
+chk(71, "본체 문자열 문구 위생 금지어 0건 정적 검증", not str_hits, str_hits)
+
+# 시험 72~76: S1 독립 검수 K1~K5 회귀 방지 시험
+b72 = mk("c72_k1_ssh_only", {"h/.claude/settings.json": {
+    "permissions": {"deny": ["Read(~/.ssh/**)"]},
+    "sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "filesystem": {"denyRead": ["~/.ssh"]}},
+}})
+r72 = json.loads(run_cli(["--home", b72 / "h", "--path", b72 / "p", "--managed", b72 / "m" / "managed-settings.json", "--json"]).stdout)
+a3_72 = next(x for x in r72["결과"] if x["문항"] == "A3")
+chk(72, "K1 .ssh만 막고 .env가 열린 경우 A3 거짓 예 차단(부분)",
+    a3_72["답"] == "부분" and ".env 빠짐" in a3_72["근거"], a3_72)
+
+b73 = mk("c73_k2_env_example", {"h/.claude/settings.json": {
+    "permissions": {"deny": ["Read(./.env.example)", "Read(./.env.sample)"]},
+    "sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "filesystem": {"denyRead": ["./.env.example"]}},
+}})
+r73 = json.loads(run_cli(["--home", b73 / "h", "--path", b73 / "p", "--managed", b73 / "m" / "managed-settings.json", "--json"]).stdout)
+a3_73 = next(x for x in r73["결과"] if x["문항"] == "A3")
+chk(73, "K2 .env.example 예시 파일만 막은 경우 A3 아니오 판정",
+    a3_73["답"] == "아니오", a3_73)
+
+b74a = mk("c74_k3_unsandboxed_true", {"h/.claude/settings.json": {
+    "sandbox": {"enabled": True, "allowUnsandboxedCommands": True},
+}})
+b74b = mk("c74_k3_unsandboxed_unset", {"h/.claude/settings.json": {
+    "sandbox": {"enabled": True},
+}})
+r74a = json.loads(run_cli(["--home", b74a / "h", "--path", b74a / "p", "--managed", b74a / "m" / "managed-settings.json", "--json"]).stdout)
+r74b = json.loads(run_cli(["--home", b74b / "h", "--path", b74b / "p", "--managed", b74b / "m" / "managed-settings.json", "--json"]).stdout)
+c1_74a = next(x for x in r74a["결과"] if x["문항"] == "C1")
+c1_74b = next(x for x in r74b["결과"] if x["문항"] == "C1")
+chk(74, "K3 allowUnsandboxedCommands=true·미설정 시 C1 부분 및 근거 구분",
+    c1_74a["답"] == "부분" and "allowUnsandboxedCommands = true" in c1_74a["근거"]
+    and c1_74b["답"] == "부분" and "설정 없음" in c1_74b["근거"], (c1_74a, c1_74b))
+
+b75a = mk("c75_k4_wide_interp", {"h/.claude/settings.json": {
+    "permissions": {
+        "allow": ["Bash(python3 *)", "Bash(/opt/homebrew/bin/bash *)"],
+        "deny": ["Bash(rm -rf *)"],
+    },
+}})
+b75b = mk("c75_k4_narrow_deny", {"h/.claude/settings.json": {
+    "permissions": {
+        "allow": ["Bash(python3 test_checker.py)"],
+        "deny": ["Bash(curl https://example.com)"],
+    },
+}})
+r75a = json.loads(run_cli(["--home", b75a / "h", "--path", b75a / "p", "--managed", b75a / "m" / "managed-settings.json", "--json"]).stdout)
+r75b = json.loads(run_cli(["--home", b75b / "h", "--path", b75b / "p", "--managed", b75b / "m" / "managed-settings.json", "--json"]).stdout)
+a4_75a = next(x for x in r75a["결과"] if x["문항"] == "A4")
+a4_75b = next(x for x in r75b["결과"] if x["문항"] == "A4")
+chk(75, "K4 python3·임의경로 bash 광범위 허용 및 단일 URL deny 거짓 부분 차단",
+    a4_75a["답"] == "아니오" and "Bash(python3 *)" in a4_75a["근거"]
+    and a4_75b["답"] == "아니오" and "deny 위험 명령 규칙 없음" in a4_75b["근거"],
+    (a4_75a, a4_75b))
+
+b76 = mk("c76_k5_broken_line_col")
+(b76 / "h" / ".claude").mkdir(parents=True, exist_ok=True)
+(b76 / "h" / ".claude" / "settings.json").write_text('{\n  "model": "opus"\n  "sandbox": {}\n}', encoding="utf-8")
+out76 = run_cli(["--home", b76 / "h", "--path", b76 / "p", "--managed", b76 / "m" / "managed-settings.json"]).stdout
+chk(76, "K5 깨진 설정 파일 화면 출력에 줄·칸 위치 표시",
+    "깨진 설정 파일" in out76 and "3줄 3칸" in out76 and "line 3 column 3" in out76, out76)
+
+# 시험 77~: 0.3.2 판정 강화 — 항목마다 막아야 할 공격 입력 + 통과해야 할 정상 입력
+H = "h/.claude/settings.json"
+def run_x(case, files=None, extra=()):
+    b = mk(case, files)
+    cp = run_cli(["--home", b / "h", "--project", b / "p", "--managed", b / "m" / "managed-settings.json", "--json", *extra])
+    assert cp.returncode == 0, cp.stderr
+    r = json.loads(cp.stdout)
+    return ans_map(r), r
+
+# (1) B1: defaultMode 없음
+a, r = run_x("c77_b1_nomode")
+chk(77, "[공격] defaultMode 없음 → B1 부분(최근 판 기본 auto)",
+    a["B1"] == "부분" and "auto" in item_map(r)["B1"]["근거"], item_map(r)["B1"])
+a, r = run_x("c78_b1_nomode_locked", {"m/managed-settings.json": {"permissions": {"disableAutoMode": "disable"}}})
+a2, _ = run_x("c78_b1_default", {H: {"permissions": {"defaultMode": "default"}}})
+chk(78, "[정상] disableAutoMode 잠금 또는 defaultMode=default → B1 예", a["B1"] == "예" and a2["B1"] == "예", (a, a2))
+
+# (2) B1: 넓은 편집 허용
+bad = []
+for i, rule in enumerate(("Edit(**/*)", "Edit(./**)", "Write(//**)", "Edit(~/**)", "MultiEdit(**)")):
+    a, _ = run_x("c79_edit_%d" % i, {H: {"permissions": {"defaultMode": "default", "allow": [rule]}}})
+    if a["B1"] != "부분":
+        bad.append((rule, a["B1"]))
+chk(79, "[공격] Edit(**/*)·Edit(./**)·Write(//**) 류 → B1 부분", not bad, bad)
+a, _ = run_x("c80_edit_narrow", {H: {"permissions": {"defaultMode": "default", "allow": ["Edit(src/**)", "Edit(./docs/*.md)", "Write(/tmp/out.txt)"]}}})
+chk(80, "[정상] 폴더·파일 한정 편집 허용 → B1 예", a["B1"] == "예", a)
+
+# (3) C1: excludedCommands 실행기 정규화
+SB = {"enabled": True, "allowUnsandboxedCommands": False}
+bad = []
+for i, c in enumerate(("sudo", "env", "python3.13", "bash.cmd", "/usr/bin/sudo", r"C:\Python313\python3.13.exe")):
+    a, _ = run_x("c81_excl_%d" % i, {H: {"sandbox": dict(SB, excludedCommands=[c])}})
+    if a["C1"] != "부분":
+        bad.append((c, a["C1"]))
+chk(81, "[공격] excludedCommands 에 sudo·env·python3.13·bash.cmd → C1 부분", not bad, bad)
+a, _ = run_x("c82_excl_ok", {H: {"sandbox": dict(SB, excludedCommands=["docker", "git", "/usr/local/bin/docker", "python-lsp"])}})
+chk(82, "[정상] docker·git 같은 단일 비실행기 예외 → C1 예", a["C1"] == "예", a)
+
+# (4) A4: 실행기 목록 allow · 파괴 deny 인식
+bad = []
+for i, rule in enumerate(("Bash(/bin/*)", "Bash(/usr/bin/*)", "Bash(sudo *)", "Bash(env *)", "Bash(npx *)", "Bash(uv run *)", "Bash(python3.13 -m *)")):
+    a, _ = run_x("c83_wide_%d" % i, {H: {"permissions": {"allow": [rule], "deny": ["Bash(rm -rf *)"]}}})
+    if a["A4"] != "아니오":
+        bad.append((rule, a["A4"]))
+chk(83, "[공격] Bash(/bin/*) 등 실행기 전체 허용 → A4 아니오", not bad, bad)
+a, r = run_x("c84_narrow_allow", {H: {"permissions": {"allow": ["Bash(/usr/bin/git status)", "Bash(npm test)", "Bash(npx prettier --check .)"], "deny": ["Bash(rm -rf *)"]}}})
+chk(84, "[정상] 좁은 명령 허용 + rm deny → A4 부분 유지", a["A4"] == "부분", item_map(r)["A4"])
+a, r = run_x("c85_only_dl_deny", {H: {"permissions": {"deny": ["Bash(wget *)", "Bash(curl *)", "Bash(ch" + "mod 777 *)"]}}})
+chk(85, "[공격] 내려받기·권한 deny 만 있으면 A4 부분 아님(아니오)",
+    a["A4"] == "아니오" and "파괴 명령 규칙 없이" in item_map(r)["A4"]["근거"], item_map(r)["A4"])
+
+# (5) A3: allowRead 차감 · 경로 경계
+FULL_RD = {"permissions": {"deny": ["Read(./.env)", "Read(~/.ssh/**)"]}}
+a, r = run_x("c86_allowread_reopen", {H: dict(FULL_RD, sandbox=dict(SB, filesystem={"denyRead": [".env", "~/.ssh"], "allowRead": ["~/.ssh"]}))})
+chk(86, "[공격] allowRead 가 denyRead(~/.ssh)를 되열면 A3 예 아님",
+    a["A3"] == "부분" and "다시 엶: ~/.ssh" in item_map(r)["A3"]["근거"], item_map(r)["A3"])
+a, r = run_x("c87_allowread_env", {H: dict(FULL_RD, sandbox=dict(SB, filesystem={"denyRead": ["**/.env", "~/.ssh"], "allowRead": ["."]}))})
+chk(87, "[공격] allowRead 에 프로젝트 전체(.) → .env 되열림, A3 예 아님", a["A3"] == "부분", item_map(r)["A3"])
+a, r = run_x("c88_allowread_ok", {H: dict(FULL_RD, sandbox=dict(SB, filesystem={"denyRead": [".env", "~/.ssh"], "allowRead": ["./src"]}))})
+chk(88, "[정상] 비밀과 무관한 allowRead(./src) → A3 예 유지",
+    a["A3"] == "예" and "다시 엶" not in item_map(r)["A3"]["근거"], item_map(r)["A3"])
+a, r = run_x("c89_secret_notes", {H: {"permissions": {"deny": ["Read(./.env)", "Read(./docs/secret_notes.md)"]},
+                                      "sandbox": dict(SB, filesystem={"denyRead": [".env", "./docs/secret_notes.md"]})}})
+chk(89, "[공격] docs/secret_notes.md 를 키 파일로 오판하지 않음(A3 예 아님)",
+    a["A3"] == "부분" and "키·인증 파일 빠짐" in item_map(r)["A3"]["근거"], item_map(r)["A3"])
+a, _ = run_x("c90_real_keys", {H: {"permissions": {"deny": ["Read(./.env)", "Read(./config/secrets.json)"]},
+                                    "sandbox": dict(SB, filesystem={"denyRead": [".env", "~/.aws"]})}})
+chk(90, "[정상] secrets.json·~/.aws 는 키 파일로 인식 → A3 예", a["A3"] == "예", a)
+
+# (6) 조직 allowManaged*Only
+a, r = run_x("c91_managed_perm_only", {H: GK_CFG, "m/managed-settings.json": {"allowManagedPermissionRulesOnly": True}})
+chk(91, "[공격] allowManagedPermissionRulesOnly → 개인 deny 무시(A3 예 아님 · A4 deny 근거 없음)",
+    a["A3"] == "부분" and "deny 위험 명령 규칙 없음" in item_map(r)["A4"]["근거"]
+    and "조직 관리 규칙만" in item_map(r)["A3"]["근거"], (a, item_map(r)["A4"]["근거"]))
+a, r = run_x("c92_managed_hooks_only", {H: {"permissions": {"deny": ["Bash(rm -rf *)"]}, "hooks": {"PreToolUse": HK, "Stop": HK}},
+                                       "m/managed-settings.json": {"allowManagedHooksOnly": True}})
+chk(92, "[공격] allowManagedHooksOnly → 개인 훅 제외(A4 부분 · D1 아니오)",
+    a["A4"] == "부분" and a["D1"] == "아니오" and "allowManagedHooksOnly" in item_map(r)["D1"]["근거"], a)
+a, _ = run_x("c93_managed_only_org_rules", {H: {"permissions": {"deny": ["Read(./.env)"]}, "hooks": {"PreToolUse": HK}},
+    "m/managed-settings.json": {"allowManagedPermissionRulesOnly": True, "allowManagedHooksOnly": True,
+                                "permissions": {"deny": ["Bash(rm -rf *)", "Read(./.env)", "Read(~/.ssh/**)"]}, "hooks": {"Stop": HK}}})
+a2, _ = run_x("c93_managed_flag_false", {H: GK_CFG, "m/managed-settings.json": {"allowManagedPermissionRulesOnly": False, "allowManagedHooksOnly": False}})
+chk(93, "[정상] 조직 규칙·훅은 유지, 잠금 false 면 개인 설정 그대로",
+    has_ans(a, {"A4": "부분", "D1": "모름"}) and has_ans(a2, {"A3": "예", "A4": "모름", "D1": "모름"}), (a, a2))
+
+# (7) 꺼진 플러그인 · if 필터 훅 · 깨진 matcher
+PH = "h/.claude/plugins/cache/mk/pg/1.0/hooks/hooks.json"
+a, r = run_x("c94_plugin_off", {H: {"enabledPlugins": {"pg@mk": False}}, PH: {"hooks": {"PreToolUse": HK}}})
+chk(94, "[공격] enabledPlugins=false 플러그인 훅 제외 → A4 아니오", a["A4"] == "아니오" and r["추가 훅 파일"] == [], (a, r["추가 훅 파일"]))
+a, r = run_x("c95_plugin_on", {H: {"enabledPlugins": {"pg@mk": True}}, PH: {"hooks": {"PreToolUse": HK}}})
+chk(95, "[정상] 켜진 플러그인 훅 인식 → A4 모름", a["A4"] == "모름" and len(r["추가 훅 파일"]) == 1, (a, r["추가 훅 파일"]))
+IFH = [{"matcher": "Bash", "hooks": [{"type": "command", "command": "chk", "if": "Bash(git *)"}]}]
+a, r = run_x("c96_if_hook", {H: {"hooks": {"PreToolUse": IFH, "PostToolUse": IFH}}})
+chk(96, "[공격] if 필터 훅은 전체 Bash 훅 아님 → A4·E2 아니오",
+    has_ans(a, {"A4": "아니오", "E2": "아니오"}) and "if 조건" in item_map(r)["A4"]["근거"], item_map(r)["A4"])
+MIX = [{"matcher": "Bash", "hooks": [{"type": "command", "command": "a", "if": "Bash(git *)"}, {"type": "command", "command": "b"}]}]
+a, _ = run_x("c97_mixed_hook", {H: {"hooks": {"PreToolUse": MIX}}})
+a2, r2 = run_x("c97_bad_matcher", {H: {"hooks": {"PreToolUse": [{"matcher": "(Bash", "hooks": [{"type": "command", "command": "x"}]}]}}})
+chk(97, "[정상/공격] if 없는 핸들러가 섞이면 모름 · 깨진 matcher 는 아니오",
+    a["A4"] == "모름" and a2["A4"] == "아니오" and "matcher 정규식 오류" in item_map(r2)["A4"]["근거"], (a, item_map(r2)["A4"]))
+
+# (8) 윈도우 본체
+a, r = run_x("c98_win", {H: SOLO_CFG}, ["--os-name", "nt"])
+chk(98, "[공격] 윈도우 본체(nt) → C1 아니오 · A3 샌드박스 쪽 예 금지",
+    has_ans(a, {"C1": "아니오", "A3": "부분"}) and "윈도우" in item_map(r)["C1"]["근거"], (a, item_map(r)["C1"]))
+a, _ = run_x("c99_posix", {H: SOLO_CFG}, ["--os-name", "posix"])
+chk(99, "[정상] 맥·리눅스(posix) 같은 설정 → C1 예 · A3 예", has_ans(a, {"C1": "예", "A3": "예"}), a)
+
+# (9) .mcp.json 깨짐 · enableAllProjectMcpServers
+a, r = run_x("c100_mcp_broken", {"p/.mcp.json": '{"mcpServers": {'})
+chk(100, "[공격] 깨진 .mcp.json → 깨진 설정 파일 목록에 들어감",
+    any(x.endswith(".mcp.json") for x in r["깨진 설정 파일"]) and "깨진 .mcp.json" in item_map(r)["A9"]["근거"], r["깨진 설정 파일"])
+a, _ = run_x("c101_enable_all_zero", {"p/.claude/settings.json": {"enableAllProjectMcpServers": True}})
+a2, r2 = run_x("c101_mcp_ok", {"p/.mcp.json": {"mcpServers": {"gh": {}}}, "p/.claude/settings.json": {"enableAllProjectMcpServers": False}})
+chk(101, "[공격/정상] enableAll=true 는 서버 0개여도 부분 · 정상 .mcp.json 은 모름·깨짐 없음",
+    a["A9"] == "부분" and a2["A9"] == "모름" and r2["깨진 설정 파일"] == [], (a["A9"], a2["A9"], r2["깨진 설정 파일"]))
+
+# (10) --path 없는 폴더·파일
+b102 = mk("c102_bad_path")
+(b102 / "file.txt").write_text("x", encoding="utf-8")
+cpa = run_cli(["--home", b102 / "h", "--path", b102 / "no_such_dir", "--managed", b102 / "m" / "managed-settings.json"])
+cpb = run_cli(["--home", b102 / "h", "--path", b102 / "file.txt", "--managed", b102 / "m" / "managed-settings.json"])
+chk(102, "[공격] --path 가 없는 폴더·파일이면 종료 코드 2",
+    cpa.returncode == 2 and cpb.returncode == 2 and "없습니다" in cpa.stderr and "파일입니다" in cpb.stderr,
+    (cpa.returncode, cpb.returncode, cpa.stderr[-120:], cpb.stderr[-120:]))
+cpc = run_cli(["--home", b102 / "h", "--path", b102 / "p", "--managed", b102 / "m" / "managed-settings.json"])
+chk(103, "[정상] 있는 폴더면 종료 코드 0", cpc.returncode == 0 and "위험 비율" in cpc.stdout, cpc.returncode)
+
+# (11) 고치는 법 중첩 JSON 표기
+fx = {i["문항"]: i["고치는 법"] for i in r68["결과"]}
+chk(104, "고치는 법 훅 표기가 실제 중첩 JSON 꼴(점 표기 없음)",
+    '"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [' in fx["A4"]
+    and '"hooks": {"PostToolUseFailure": [{"matcher": "Bash", "hooks": [' in fx["E2"]
+    and not any("hooks.PreToolUse" in v or '(matcher: "Bash")' in v for v in fx.values()), (fx["A4"], fx["E2"]))
+
+EXPECTED = 109
 if len(sys.argv) <= 1:
     shutil.rmtree(ROOT, ignore_errors=True)
 print(f"자가 시험 {ok}/{tot} 통과")
-sys.exit(0 if ok == tot == 65 else 1)
+sys.exit(0 if ok == tot == EXPECTED else 1)
