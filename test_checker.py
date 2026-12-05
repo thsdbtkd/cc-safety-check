@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cc_safety_check.py 0.3.2 자가 시험 (임시 폴더 격리 실행)."""
+"""cc_safety_check.py 0.3.3 자가 시험 (임시 폴더 격리 실행)."""
 import ast, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -385,7 +385,7 @@ cp62a = run_cli(["--version"])
 cp62b = run_cli(["-V"])
 chk(62, "--version 및 -V 출력",
     cp62a.returncode == 0 and cp62b.returncode == 0
-    and cp62a.stdout.strip() == "cc_safety_check.py 0.3.2" and cp62b.stdout.strip() == "cc_safety_check.py 0.3.2",
+    and cp62a.stdout.strip() == "cc_safety_check.py 0.3.3" and cp62b.stdout.strip() == "cc_safety_check.py 0.3.3",
     (cp62a.stdout, cp62b.stdout))
 # 시험 63~64: 설치 실행 파일명(-script.py) --version 정규화 · cp949 인코딩 실행 무결성
 b63 = mk("c63_script_ver")
@@ -393,7 +393,7 @@ sc63 = b63 / "cc-safety-check-script.py"
 shutil.copyfile(SCRIPT, sc63)
 cp63 = run_cli(["--version"], script=sc63)
 chk(63, "설치 실행 파일명(-script.py) --version 정규화",
-    cp63.returncode == 0 and cp63.stdout.strip() == "cc-safety-check 0.3.2", cp63.stdout)
+    cp63.returncode == 0 and cp63.stdout.strip() == "cc-safety-check 0.3.3", cp63.stdout)
 b64 = mk("c64_cp949", {"p/.claude/settings.json": F2_CFG, "p/CLAUDE.md": "메모"})
 cp64 = run_cli(["--home", b64 / "h", "--path", b64 / "p", "--managed", b64 / "m" / "managed-settings.json"], enc="cp949")
 chk(64, "cp949 좁은 인코딩 실행 무결성",
@@ -642,7 +642,14 @@ chk(104, "고치는 법 훅 표기가 실제 중첩 JSON 꼴(점 표기 없음)"
     and '"hooks": {"PostToolUseFailure": [{"matcher": "Bash", "hooks": [' in fx["E2"]
     and not any("hooks.PreToolUse" in v or '(matcher: "Bash")' in v for v in fx.values()), (fx["A4"], fx["E2"]))
 
-EXPECTED = 109
+# (12) 0.3.3 고치는 법 글: A3 에 ~/.aws·**/.env 포함, A4 자리표시자 「내_명령검사_명령」 없음·부분 한계 안내
+chk(110, "A3 고치는 법이 README 견본과 같은 deny 6항목·denyRead 6항목",
+    all(x in fx["A3"] for x in ['"Read(./.env)"', '"Read(**/.env)"', '"Read(./.env.*)"', '"Read(**/.env.*)"', '"Read(~/.ssh/**)"', '"Read(~/.aws/**)"',
+                                '".env"', '"**/.env"', '".env.*"', '"**/.env.*"', '"~/.ssh"', '"~/.aws"']), fx["A3"])
+chk(111, "A4 고치는 법에 옛 자리표시자 없음 · 「부분」 한계와 기존 PreToolUse 보존 안내",
+    "내_명령검사_명령" not in fx["A4"] and "「부분」까지" in fx["A4"] and "지우지 말고" in fx["A4"], fx["A4"])
+
+EXPECTED = 111
 if len(sys.argv) <= 1:
     shutil.rmtree(ROOT, ignore_errors=True)
 print(f"자가 시험 {ok}/{tot} 통과")

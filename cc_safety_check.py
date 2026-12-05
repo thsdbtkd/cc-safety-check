@@ -21,7 +21,8 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
+SCORE_VERSION = "0.3.2"  # 점수 산식·판정 조건이 마지막으로 바뀐 판 (0.3.3 은 고치는 법 글만 바꿈)
 GAP = ("아니오", "부분")
 UNKNOWN = "모름"
 
@@ -887,7 +888,7 @@ def check(home, project, managed=None, config_dir=None, os_name=None):
     add(
         "A3", 3, "비밀 파일(.env · 키 파일) 읽기를 막았다", a3,
         a3_ev,
-        '~/.claude/settings.json(프로젝트는 .claude/settings.json)에 "permissions": {"deny": ["Read(./.env)", "Read(./.env.*)", "Read(~/.ssh/**)"]} · 셸 명령 읽기까지 막으려면 같은 파일에 "sandbox": {"enabled": true, "filesystem": {"denyRead": [".env", "**/.env", "~/.ssh"]}}',
+        '~/.claude/settings.json(프로젝트는 .claude/settings.json)에 "permissions": {"deny": ["Read(./.env)", "Read(**/.env)", "Read(./.env.*)", "Read(**/.env.*)", "Read(~/.ssh/**)", "Read(~/.aws/**)"]} · 셸 명령 읽기까지 막으려면 같은 파일에 "sandbox": {"enabled": true, "filesystem": {"denyRead": [".env", "**/.env", ".env.*", "**/.env.*", "~/.ssh", "~/.aws"]}} (이미 "permissions"·"sandbox" 묶음이 있으면 새로 만들지 말고 그 안 목록에 더하세요 · README 「기존 설정과 합친 완성본」 참고)',
     )
 
     wide_bash = [a.strip() for a in allow if _is_wide_bash_allow(a)]
@@ -918,7 +919,7 @@ def check(home, project, managed=None, config_dir=None, os_name=None):
         a4_ev += " · allowManagedPermissionRulesOnly 로 조직 관리 규칙만 적용"
     add(
         "A4", 3, "위험 명령을 실행 전에 막는다", a4, a4_ev,
-        '~/.claude/settings.json(프로젝트는 .claude/settings.json)에 "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "내_명령검사_명령"}]}]} 처럼 셸 명령(sh -c·절대경로 포함) 검사 훅을 두고, 보조로 같은 파일에 "permissions": {"deny": ["Bash(rm -rf *)", "Bash(git push --force *)", "Bash(git reset --hard *)"]} 추가(allow 에 Bash(*) 같은 전체 셸 허용이 있으면 제거)',
+        '보조 규칙은 바로 넣을 수 있습니다: ~/.claude/settings.json(프로젝트는 .claude/settings.json)의 "permissions": {"deny": ["Bash(rm -rf *)", "Bash(git push --force *)", "Bash(git reset --hard *)"]} (README 「기존 설정과 합친 완성본」에 들어 있음 · allow 에 Bash(*) 같은 전체 셸 허용이 있으면 제거). 이것만으로는 「부분」까지입니다. 「예」로 올리려면 셸 명령(sh -c·절대경로 포함)을 실제로 검사하는 실행 전 훅 스크립트가 따로 있어야 하고, 같은 파일의 "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "<검사 스크립트의 실제 경로>"}]}]} 에서 <검사 스크립트의 실제 경로> 자리에 그 스크립트 경로를 넣으세요(없는 명령을 넣으면 훅이 실패합니다 · 이미 "PreToolUse" 목록이 있으면 지우지 말고 그 안에 더하세요)',
     )
 
     wide_excl = [c for c in excl if _is_wide_excluded_cmd(c)]
@@ -1085,7 +1086,7 @@ def _fmt_bucket(label, codes, show_names=True):
     return "{} {} ({})".format(label, len(codes), named)
 
 
-def _overview_lines(s, ver=VERSION):
+def _overview_lines(s, ver=SCORE_VERSION):
     head = ["한눈에 보기: 위험 비율 {}% ({:.1f}/{}점, {} 셈법)".format(
         s["위험 비율"], s["위험 점수"], s["배점 합"], ver,
     )]
@@ -1135,7 +1136,7 @@ def show(r, home=None):
     if r["추가 훅 파일"]:
         print("추가 훅 파일(켜져 있는지는 클로드 코드 /hooks 화면으로 확인): "
               + ", ".join(pp(p) for p in r["추가 훅 파일"]))
-    line1, line2 = _overview_lines(s, r["점검기"])
+    line1, line2 = _overview_lines(s)
     print(line1)
     print(line2)
     print()
