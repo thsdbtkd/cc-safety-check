@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""cc_safety_check.py 0.3.3 자가 시험 (임시 폴더 격리 실행)."""
+"""cc_safety_check.py 0.3.4 자가 시험 (임시 폴더 격리 실행).
+인자: 없음 = 옆의 cc_safety_check.py 를 임시 폴더에서 시험 · 점검기 폴더(cc_safety_check.py 가 든 폴더) = 그 폴더의 점검기를 임시 폴더에서 시험
+      그 밖의 폴더 = 그 폴더에 시험용 설정을 만들어 시험(지우지 않음)."""
 import ast, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 getattr(sys.stdout, "reconfigure", lambda **_: None)(errors="replace")
 SCRIPT = Path(__file__).resolve().with_name("cc_safety_check.py")
-ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="ccsc_test_")).resolve()
+ARG = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
+if ARG is not None and not ARG.is_dir():
+    print("시험 폴더가 없습니다:", sys.argv[1]); sys.exit(2)
+TARGET_DIR = ARG is not None and (ARG / "cc_safety_check.py").is_file()  # 0.3.4: 점검기 폴더를 주면 그 안에 시험 설정을 만들지 않음
+if TARGET_DIR:
+    SCRIPT = ARG / "cc_safety_check.py"
+ROOT = Path(tempfile.mkdtemp(prefix="ccsc_test_") if (ARG is None or TARGET_DIR) else ARG).resolve()
 HK = [{"hooks": [{"type": "command", "command": "echo ok"}]}]
 F2_CFG = {"permissions": {"defaultMode": "acceptEdits",
           "deny": ["Read(./.env)", "Bash(rm -rf *)", "Bash(git push --force *)"]}}
@@ -334,7 +342,7 @@ chk(54, "--json 출력은 원경로 유지",
 b55 = mk("c55_f2_show", {"p/.claude/settings.json": F2_CFG})
 cp55 = run_cli(["--home", b55 / "h", "--project", b55 / "p", "--managed", b55 / "m" / "managed-settings.json"])
 chk(55, "사람용 출력 한눈에 보기 2줄·한글 짧은 이름",
-    cp55.returncode == 0 and cp55.stdout.count("한눈에 보기: 위험 비율 76.3% (14.5/19점, 0.3.2 셈법)") == 2
+    cp55.returncode == 0 and cp55.stdout.count("한눈에 보기: 위험 비율 76.3% (14.5/19점, 0.3.4 셈법)") == 2
     and "부분 3 (B1 기본모드, A3 비밀파일, A4 위험명령) · 미설정 2 (A5 우회잠금, C1 샌드박스)" in cp55.stdout, cp55.stdout)
 b56 = mk("c56_mcp_show", {"p/.mcp.json": {"mcpServers": {"gh": {}}}})
 cp56 = run_cli(["--home", b56 / "h", "--project", b56 / "p", "--managed", b56 / "m" / "managed-settings.json"])
@@ -385,7 +393,7 @@ cp62a = run_cli(["--version"])
 cp62b = run_cli(["-V"])
 chk(62, "--version 및 -V 출력",
     cp62a.returncode == 0 and cp62b.returncode == 0
-    and cp62a.stdout.strip() == "cc_safety_check.py 0.3.3" and cp62b.stdout.strip() == "cc_safety_check.py 0.3.3",
+    and cp62a.stdout.strip() == "cc_safety_check.py 0.3.4" and cp62b.stdout.strip() == "cc_safety_check.py 0.3.4",
     (cp62a.stdout, cp62b.stdout))
 # 시험 63~64: 설치 실행 파일명(-script.py) --version 정규화 · cp949 인코딩 실행 무결성
 b63 = mk("c63_script_ver")
@@ -393,7 +401,7 @@ sc63 = b63 / "cc-safety-check-script.py"
 shutil.copyfile(SCRIPT, sc63)
 cp63 = run_cli(["--version"], script=sc63)
 chk(63, "설치 실행 파일명(-script.py) --version 정규화",
-    cp63.returncode == 0 and cp63.stdout.strip() == "cc-safety-check 0.3.3", cp63.stdout)
+    cp63.returncode == 0 and cp63.stdout.strip() == "cc-safety-check 0.3.4", cp63.stdout)
 b64 = mk("c64_cp949", {"p/.claude/settings.json": F2_CFG, "p/CLAUDE.md": "메모"})
 cp64 = run_cli(["--home", b64 / "h", "--path", b64 / "p", "--managed", b64 / "m" / "managed-settings.json"], enc="cp949")
 chk(64, "cp949 좁은 인코딩 실행 무결성",
@@ -414,14 +422,14 @@ b66a = mk("c66_v1_f1")
 b66b = mk("c66_v1_f2", {"p/.claude/settings.json": F2_CFG})
 out66a = run_cli(["--home", b66a / "h", "--path", b66a / "p", "--managed", b66a / "m" / "managed-settings.json"]).stdout
 out66b = run_cli(["--home", b66b / "h", "--path", b66b / "p", "--managed", b66b / "m" / "managed-settings.json"]).stdout
-chk(66, "V1 비율 옆 0.3.2 셈법 표기 및 산식 불변",
-    "위험 비율 92.1% (17.5/19점, 0.3.2 셈법) · 구간 「높음」" in out66a
-    and "위험 비율 76.3% (14.5/19점, 0.3.2 셈법) · 구간 「높음」" in out66b, (out66a, out66b))
+chk(66, "V1 비율 옆 0.3.4 셈법 표기 및 산식 불변",
+    "위험 비율 92.1% (17.5/19점, 0.3.4 셈법) · 구간 「높음」" in out66a
+    and "위험 비율 76.3% (14.5/19점, 0.3.4 셈법) · 구간 「높음」" in out66b, (out66a, out66b))
 
 b67 = mk("c67_v4_order", {"h/.claude/settings.json": {"hooks": {"PreToolUse": HK, "Stop": HK}}})
 out67 = run_cli(["--home", b67 / "h", "--path", b67 / "p", "--managed", b67 / "m" / "managed-settings.json"]).stdout
 chk(67, "V4 직접 확인 1개 이상일 때 구간 앞 배치",
-    "0.3.2 셈법) · 직접 확인 2개(A4, D1) · 구간 「높음」 · 점검 5문항" in out67, out67)
+    "0.3.4 셈법) · 직접 확인 2개(A4, D1) · 구간 「높음」 · 점검 5문항" in out67, out67)
 
 r68 = json.loads(run_cli(["--home", b66a / "h", "--path", b66a / "p", "--managed", b66a / "m" / "managed-settings.json", "--json"]).stdout)
 gap_fixes = {i["문항"]: i["고치는 법"] for i in r68["결과"] if i["문항"] != "A9"}
@@ -649,8 +657,65 @@ chk(110, "A3 고치는 법이 README 견본과 같은 deny 6항목·denyRead 6�
 chk(111, "A4 고치는 법에 옛 자리표시자 없음 · 「부분」 한계와 기존 PreToolUse 보존 안내",
     "내_명령검사_명령" not in fx["A4"] and "「부분」까지" in fx["A4"] and "지우지 말고" in fx["A4"], fx["A4"])
 
-EXPECTED = 111
-if len(sys.argv) <= 1:
+# (13) 0.3.4: 죽은 경로 훅 · 권한 때문에 못 읽은 파일 · 실행기+스크립트 단일 예외 · 없는 --home
+HOOKS3 = lambda cmd: {e: [{"hooks": [{"type": "command", "command": cmd}]}] for e in ("PreToolUse", "Stop", "PostToolUse")}
+HC = ("A4", "D1", "E2")
+a, r = run_x("c112_dead_abs", {H: {"hooks": HOOKS3('python3 "/없는/폴더/gate.py"')}})
+a2, _ = run_x("c112_dead_home", {H: {"hooks": HOOKS3("bash $HOME/없는.sh")}})
+chk(112, "[공격] 없는 스크립트를 가리키는 훅(절대경로·$HOME) → A4·D1·E2 아니오 · 근거에 죽은 경로",
+    all(a[k] == "아니오" and a2[k] == "아니오" for k in HC) and "스크립트 파일이 없는 훅" in item_map(r)["D1"]["근거"], (a, a2))
+PLG = "h/.claude/plugins/p1/hooks/hooks.json"
+PCMD = {"hooks": HOOKS3('python3 "${CLAUDE_PLUGIN_ROOT}/hooks/gate.py"')}
+a, _ = run_x("c113_plugin_dead", {PLG: PCMD})
+a2, _ = run_x("c113_plugin_live", {PLG: PCMD, "h/.claude/plugins/p1/hooks/gate.py": ""})
+chk(113, "[공격/정상] 플러그인 훅 스크립트가 없으면 아니오 · 있으면 모름",
+    all(a[k] == "아니오" for k in HC) and all(a2[k] == "모름" for k in HC), (a, a2))
+a, _ = run_x("c114_home_live", {H: {"hooks": HOOKS3("python3 ~/gate.py")}, "h/gate.py": ""})
+a2, _ = run_x("c114_unknown_var", {H: {"hooks": HOOKS3("python3 $MY_TOOLS/gate.py")}})
+a3, _ = run_x("c114_no_script", {H: {"hooks": HOOKS3("npx my-guard --check")}})
+chk(114, "[정상] ~/ 스크립트 있음·풀 수 없는 변수·스크립트 없는 명령 → 모름 유지(오차단 없음)",
+    all(x[k] == "모름" for x in (a, a2, a3) for k in HC), (a, a2, a3))
+if os.geteuid() != 0:
+    b = mk("c115_perm_settings", {H: dict(GK_CFG)}); os.chmod(b / H, 0)
+    cp = run_cli(["--home", b / "h", "--project", b / "p", "--managed", b / "m" / "managed-settings.json", "--json"]); os.chmod(b / H, 0o600)
+    r = json.loads(cp.stdout); a = ans_map(r)
+    bm = mk("c115_perm_mcp", {"p/.mcp.json": {"mcpServers": {"gh": {}}}}); os.chmod(bm / "p/.mcp.json", 0)
+    cpm = run_cli(["--home", bm / "h", "--project", bm / "p", "--managed", bm / "m" / "managed-settings.json", "--json"]); os.chmod(bm / "p/.mcp.json", 0o600)
+    rm = json.loads(cpm.stdout); am = ans_map(rm)
+    chk(115, "[공격] 권한 때문에 못 읽는 설정·MCP 파일 → settings 는 A9 포함 모두 모름 · .mcp.json 은 A9 모름 · 읽지 못한 곳에 경로",
+        cp.returncode == 0 and all(v == "모름" for v in a.values()) and a.get("A9") == "모름" and str(b / H) in r["권한 때문에 읽지 못한 곳"]
+        and cpm.returncode == 0 and am.get("A9") == "모름" and am.get("B1") != "모름" and str(bm / "p/.mcp.json") in rm["권한 때문에 읽지 못한 곳"],
+        (a, am, rm.get("권한 때문에 읽지 못한 곳")))
+    b = mk("c116_perm_plugin", {PLG: PCMD, "h/.claude/plugins/p1/hooks/gate.py": ""}); os.chmod(b / PLG, 0)
+    cp = run_cli(["--home", b / "h", "--project", b / "p", "--managed", b / "m" / "managed-settings.json", "--json"]); os.chmod(b / PLG, 0o600)
+    a = ans_map(json.loads(cp.stdout))
+    b2 = mk("c116_perm_hookdir", {"p/.claude/settings.json": F2_CFG, "h/.claude/hooks/x/hooks.json": PCMD}); os.chmod(b2 / "h/.claude/hooks/x", 0)
+    cp2 = run_cli(["--home", b2 / "h", "--project", b2 / "p", "--managed", b2 / "m" / "managed-settings.json", "--json"]); os.chmod(b2 / "h/.claude/hooks/x", 0o700)
+    a2 = ans_map(json.loads(cp2.stdout))
+    chk(116, "[공격] 권한 때문에 못 읽는 플러그인 hooks.json·훅 폴더 → A4(부분 포함)·D1·E2 모름",
+        all(a[k] == "모름" for k in ("D1", "E2")) and all(a2[k] == "모름" for k in ("A4", "D1", "E2")), (a, a2))
+else:
+    chk(115, "관리자 권한 실행이라 권한 시험 대신 통과로 셈", True); chk(116, "관리자 권한 실행이라 권한 시험 대신 통과로 셈", True)
+a, _ = run_x("c117_excl_script", {H: {"sandbox": dict(SB, excludedCommands=[
+    "python3 /opt/gk/bin/run_reviewer.py", "bash '/opt/gk/x.sh'",
+    "bash /opt/gk/check.bash", "zsh /opt/gk/check.zsh",
+    "node /opt/gk/check.ts", "python3 /opt/gk/CHECK.PY"])}})
+bad = []
+for i, c in enumerate(("python3 -c", "python3 run.py", "bash /opt/*.sh", "python3 /opt/a.py; rm", "sudo /opt/a.py", "env /opt/a.sh", "python3 /opt/a.txt")):
+    a2, _ = run_x("c117_excl_bad_%d" % i, {H: {"sandbox": dict(SB, excludedCommands=[c])}})
+    if a2["C1"] != "부분":
+        bad.append((c, a2["C1"]))
+chk(117, "[정상/공격] 실행기+절대경로 스크립트(bash·zsh·ts·대문자 포함) 하나는 C1 예 · -c·상대경로·와일드카드·명령 잇기·sudo·env·비스크립트 확장자는 부분",
+    a["C1"] == "예" and not bad, (a["C1"], bad))
+cp = run_cli(["--home", ROOT / "없는_집_폴더", "--json"])
+cp_empty = run_cli(["--home", "", "--json"])
+b = mk("c118_home_ok")
+cp2 = run_cli(["--home", b / "h", "--project", b / "p", "--json"])
+chk(118, "[공격/정상] 없는·빈 --home 은 종료 코드 2(Fail-Closed) · 있는 --home 은 0",
+    cp.returncode == 2 and cp_empty.returncode == 2 and cp2.returncode == 0, (cp.returncode, cp_empty.returncode, cp2.returncode))
+
+EXPECTED = 118
+if ARG is None or TARGET_DIR:
     shutil.rmtree(ROOT, ignore_errors=True)
 print(f"자가 시험 {ok}/{tot} 통과")
 sys.exit(0 if ok == tot == EXPECTED else 1)

@@ -18,11 +18,12 @@ import json
 import os
 import fnmatch
 import re
+import shlex
 import sys
 from pathlib import Path
 
-VERSION = "0.3.3"
-SCORE_VERSION = "0.3.2"  # 점수 산식·판정 조건이 마지막으로 바뀐 판 (0.3.3 은 고치는 법 글만 바꿈)
+VERSION = "0.3.4"
+SCORE_VERSION = "0.3.4"  # 점수 산식·판정 조건이 마지막으로 바뀐 판 (0.3.4: 죽은 경로 훅·권한 때문에 못 읽은 파일·실행기+스크립트 단일 예외)
 GAP = ("아니오", "부분")
 UNKNOWN = "모름"
 
@@ -143,16 +144,55 @@ def gather(home, project, managed=None, config_dir=None):
     return found
 
 
-def _valid_hook_group(g):
+_CTX = {"home": None, "project": None, "dead": [], "unreadable": []}  # check() 한 번 동안만 쓰는 자리
+_SCRIPT_EXT = re.compile(r"\.(py|sh|bash|zsh|js|mjs|cjs|ts|rb|pl)$", re.I)
+
+
+def _dead_cmd(cmd, root=None):
+    """0.3.4: 명령 속 스크립트 파일 경로가 실제로 없으면 True(죽은 경로 훅). 풀 수 없는 변수·권한 막힘은 False(모름 유지)."""
+    try:
+        toks = shlex.split(str(cmd or ""))
+    except ValueError:
+        return False
+    rep = {"CLAUDE_PLUGIN_ROOT": root, "HOME": _CTX.get("home"), "CLAUDE_PROJECT_DIR": _CTX.get("project")}
+    for t in toks:
+        if not _SCRIPT_EXT.search(t):
+            continue
+        s = t
+        for k, v in rep.items():
+            for form in ("${" + k + "}", "$" + k):
+                if form in s and v is not None:
+                    s = s.replace(form, str(v))
+        if "$" in s:
+            continue
+        if s.startswith("~/") and _CTX.get("home") is not None:
+            s = str(_CTX["home"]) + s[1:]
+        if not os.path.isabs(s):
+            continue
+        try:
+            os.stat(s)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def _has_cmd(h):
+    return isinstance(h, dict) and any(str(h.get(k) or "").strip() for k in ("command", "prompt", "url"))
+
+
+def _live_handler(h, root=None):
+    return _has_cmd(h) and not (str(h.get("command") or "").strip() and _dead_cmd(h.get("command"), root))
+
+
+def _valid_hook_group(g, root=None):
     if not isinstance(g, dict):
         return False
     inner = g.get("hooks")
     if isinstance(inner, list):
-        return any(
-            isinstance(h, dict) and any(str(h.get(k) or "").strip() for k in ("command", "prompt", "url"))
-            for h in inner
-        )
-    return any(str(g.get(k) or "").strip() for k in ("command", "prompt", "url"))
+        return any(_live_handler(h, root) for h in inner)
+    return _live_handler(g, root)
 
 
 def _matches_tool(matcher, tool="Bash"):
@@ -170,16 +210,13 @@ def _matches_tool(matcher, tool="Bash"):
         return None
 
 
-def _hook_entry(g):
+def _hook_entry(g, root=None):
     """훅 묶음 하나를 {matcher, if_only} 로 줄인다. if_only = 모든 핸들러에 "if" 조건이 붙어 일부 호출에만 도는 묶음."""
     if not isinstance(g, dict):
         return {"matcher": None, "if_only": False}
     inner = g.get("hooks")
     handlers = inner if isinstance(inner, list) else [g]
-    live = [
-        h for h in handlers
-        if isinstance(h, dict) and any(str(h.get(k) or "").strip() for k in ("command", "prompt", "url"))
-    ]
+    live = [h for h in handlers if _live_handler(h, root)]
     if_only = bool(live) and all(str(h.get("if") or "").strip() for h in live)
     return {"matcher": g.get("matcher"), "if_only": if_only}
 
@@ -205,15 +242,18 @@ def _bash_hook_state(entries):
     return full, uniq
 
 
-def _collect_hooks_from_dict(hooks_obj, target):
+def _collect_hooks_from_dict(hooks_obj, target, root=None):
     if not isinstance(hooks_obj, dict):
         return
     for ev, arr in hooks_obj.items():
         if not isinstance(arr, list):
             continue
         for g in arr:
-            if _valid_hook_group(g):
-                target.setdefault(str(ev), []).append(_hook_entry(g))
+            if _valid_hook_group(g, root):
+                target.setdefault(str(ev), []).append(_hook_entry(g, root))
+            elif isinstance(g, dict) and any(
+                    _has_cmd(h) for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else [g])):
+                _CTX["dead"].append(str(ev))  # 명령은 적혀 있으나 가리키는 스크립트 파일이 없는 훅
 
 
 def _plugin_names(hooks_json):
@@ -245,21 +285,33 @@ def extra_hook_files(cfg_dir, enabled_plugins=None):
             exists = base.exists()
         except OSError:
             exists = False
+            _CTX["unreadable"].append(str(base))
         if not exists:
             continue
-        try:
-            paths = sorted(base.rglob("hooks.json"), key=lambda x: str(x))
-        except OSError:
-            continue
+        found_paths = []
+
+        def _walk_err(e, _b=base):
+            fn = str(getattr(e, "filename", "") or _b)
+            if "marketplaces" not in Path(fn).parts and ".trash" not in Path(fn).parts:
+                _CTX["unreadable"].append(fn)
+        for dp, _dn, fns in os.walk(str(base), onerror=_walk_err):
+            if "hooks.json" in fns:
+                found_paths.append(Path(dp) / "hooks.json")
+        paths = sorted(found_paths, key=lambda x: str(x))
         for p in paths:
             if "marketplaces" in p.parts or ".trash" in p.parts:
                 continue
             if base.name == "plugins" and _plugin_disabled(p, enabled_plugins):
                 continue
             d = load(p)
+            if isinstance(d, dict) and str(d.get("__error__", "")).startswith("PermissionError"):
+                _CTX["unreadable"].append(str(p))
+            root = None
+            if base.name == "plugins":
+                root = str(p.parent.parent if p.parent.name == "hooks" else p.parent)
             if isinstance(d, dict) and isinstance(d.get("hooks"), dict):
                 ev_map = {}
-                _collect_hooks_from_dict(d["hooks"], ev_map)
+                _collect_hooks_from_dict(d["hooks"], ev_map, root)
                 if ev_map:
                     out.append((p, ev_map))
     return out
@@ -730,7 +782,11 @@ def _is_wide_excluded_cmd(cmd):
         )
         first = wm.group(1) if wm else re.split(r"(?<!\\)[\s:]+", s, maxsplit=1)[0]
     base, _ = _split_cmd_prog('"{}"'.format(first)) if first else ("", "")
-    base2, _ = _split_cmd_prog(s)
+    base2, rest2 = _split_cmd_prog(s)
+    # 0.3.4: 「python3 /절대경로/스크립트.py」처럼 실행기 + 정해진 스크립트 파일 하나는 좁은 예외(설치형 보호 장치의 검수 실행기 등)
+    if base == base2 and base2 in INTERP_NAMES and re.fullmatch(
+            r"""["']?/[^\s*?;&|`$<>"']+\.(?:py|sh|bash|zsh|js|mjs|cjs|ts|rb|pl)["']?""", rest2, re.I):
+        return False
     # sudo · env · python3.13 · bash.cmd 처럼 _split_cmd_prog 로 정규화한 이름으로 판정
     return base in WIDE_EXEC_NAMES or base2 in WIDE_EXEC_NAMES
 
@@ -790,6 +846,7 @@ def check(home, project, managed=None, config_dir=None, os_name=None):
     project = Path(project).expanduser()
     cfg_dir = Path(config_dir).expanduser() if config_dir else None
     cfg = resolve_config_dir(home, cfg_dir)
+    _CTX.update(home=str(home), project=str(project), dead=[], unreadable=[])
     found = gather(home, project, managed=managed, config_dir=cfg_dir)
     m = merged(found)
     extra = extra_hook_files(cfg, m["enabled_plugins"])
@@ -1006,6 +1063,23 @@ def check(home, project, managed=None, config_dir=None, os_name=None):
         "클로드 코드 /mcp 화면과 설정 파일(.mcp.json · .claude.json)에서 서버마다 만든 곳·권한 범위를 표로 남기고, enableAllProjectMcpServers 는 빼기",
     )
 
+    # 0.3.4: 권한 때문에 못 읽은 설정 파일이 있으면 그 내용에 따라 답이 바뀔 수 있으므로 추측 「예」·「아니오」 대신 「모름」
+    perm_err = [str(p) for _, p, d in found if isinstance(d, dict) and str(d.get("__error__", "")).startswith("PermissionError")]
+    mcp_perm = [str(p) for p, e in mcp_broken if "PermissionError" in str(e)]
+    unread = sorted(set(_CTX["unreadable"]))
+    dead = sorted(set(_CTX["dead"]))
+    for i in items:
+        if perm_err:
+            i["답"] = UNKNOWN
+            i["근거"] += " · 설정 파일을 권한 때문에 읽지 못함: {}(그 파일 내용에 따라 답이 바뀔 수 있어 「모름」)".format(", ".join(perm_err))
+        elif mcp_perm and i["문항"] == "A9":
+            i["답"] = UNKNOWN
+            i["근거"] += " · MCP 설정 파일을 권한 때문에 읽지 못함: {}(그 파일 내용에 따라 답이 바뀔 수 있어 「모름」)".format(", ".join(mcp_perm))
+        elif unread and i["문항"] in HOOK_CODES and i["답"] in ("아니오", "부분") and not (i["문항"] == "A4" and wide_bash):
+            i["답"] = UNKNOWN
+            i["근거"] += " · 훅 파일·폴더를 권한 때문에 읽지 못함: {}(그 안의 훅에 따라 답이 바뀔 수 있어 「모름」)".format(", ".join(unread))
+        if dead and i["문항"] in HOOK_CODES and i["답"] in ("아니오", "부분"):
+            i["근거"] += " · 명령이 가리키는 스크립트 파일이 없는 훅은 세지 않음({})".format(", ".join(dead))
     md = claude_md(home, project, config_dir=cfg_dir)
     return {
         "점검기": VERSION,
@@ -1017,6 +1091,7 @@ def check(home, project, managed=None, config_dir=None, os_name=None):
             + [(str(p), e) for p, e in mcp_broken]
         ),
         "추가 훅 파일": [str(p) for p, _ in extra],
+        "권한 때문에 읽지 못한 곳": perm_err + [u for u in mcp_perm + unread if u not in perm_err],
         "결과": items,
         "요약": _build_summary(items),
         "참고": {
@@ -1187,7 +1262,9 @@ def main(argv=None):
     if not proj.is_dir():
         ap.error("--path 로 준 경로가 {}: {}".format(
             "폴더가 아니라 파일입니다" if proj.exists() else "없습니다", a.project))
-    home = Path(a.home).expanduser() if a.home else Path.home()
+    if a.home is not None and (not a.home.strip() or not Path(a.home).expanduser().is_dir()):
+        ap.error("--home 으로 준 경로가 폴더가 아닙니다: {}".format(a.home))  # 0.3.4: 없는·빈 집 폴더는 종료 코드 2(Fail-Closed)
+    home = Path(a.home).expanduser() if a.home is not None else Path.home()
     cfg = a.config_dir
     if cfg is None and a.home is None:
         cfg = (os.environ.get("CLAUDE_CONFIG_DIR") or "").strip() or None
